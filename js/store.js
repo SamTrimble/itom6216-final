@@ -1,9 +1,11 @@
-// CareKeeper data store. Records live in the user's own browser (localStorage).
-// A person's record is only sent to the CareKeeper server if the user chooses to
-// connect it to a care circle (shared between the caregiver and personal portals).
+// CareKeeper data store. Everything lives in this browser (localStorage).
+// The Caregiver portal and the My Health portal share ONE store, so a caregiver and
+// the person they care for see the same medicines, doses, visits and messages, and
+// changes made in one tab appear in the other right away.
 import { SELF } from './portal.js';
 
-const KEY = SELF ? 'carekeeper.me.v1' : 'carekeeper.v1';
+const KEY = 'carekeeper.v1';
+const SELF_KEY = 'carekeeper.me.person'; // which person the My Health portal is showing on this device
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -22,7 +24,7 @@ export function daysBetween(a, b) {
 }
 
 function blank() {
-  return { version: 1, activeId: null, people: [], doseLog: {}, chat: {}, messages: {}, lastRead: {}, myName: '', settings: { speak: false } };
+  return { version: 1, activeId: null, people: [], doseLog: {}, chat: {}, messages: {}, readBy: { caregiver: {}, patient: {} }, helpAck: {}, myName: '', settings: { speak: false } };
 }
 
 function load() {
@@ -38,23 +40,26 @@ const listeners = new Set();
 
 export const getState = () => state;
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+/** Re-read the store (another tab changed it). Returns true if anything changed. */
+export function reload() {
+  const before = JSON.stringify(state);
+  state = load();
+  if (JSON.stringify(state) === before) return false;
+  listeners.forEach((fn) => fn(state));
+  return true;
+}
 export function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
   listeners.forEach((fn) => fn(state));
 }
 
-/* ---------- sync hook: changes to a connected person are also sent to the server ---------- */
-let opHook = null;
-export function onOp(fn) { opHook = fn; }
-function emitOp(personId, op) {
-  const p = state.people.find((x) => x.id === personId);
-  if (p?.circle && opHook) opHook(p, op);
-}
-const PROFILE_FIELDS = ['name', 'relationship', 'age', 'conditions', 'allergies', 'doctor', 'pharmacy', 'pharmacyPhone', 'notes'];
 
 /* ---------- people ---------- */
 export const findPersonById = (id) => state.people.find((p) => p.id === id);
+export function selfId() { try { return localStorage.getItem(SELF_KEY); } catch (e) { return null; } }
+export function setSelf(id) { try { if (id) localStorage.setItem(SELF_KEY, id); else localStorage.removeItem(SELF_KEY); } catch (e) { /* ignore */ } listeners.forEach((fn) => fn(state)); }
 export function activePerson() {
+  if (SELF) return state.people.find((p) => p.id === selfId()) || null;
   return state.people.find((p) => p.id === state.activeId) || state.people[0] || null;
 }
 export function setActive(id) { state.activeId = id; save(); }
@@ -63,12 +68,10 @@ export function upsertPerson(p) {
   const existing = state.people.find((x) => x.id === p.id);
   if (existing) {
     Object.assign(existing, p);
-    const fields = {}; PROFILE_FIELDS.forEach((k) => { if (k in p) fields[k] = p[k]; });
-    emitOp(existing.id, { type: 'profile', fields });
   } else {
     const person = { id: uid(), meds: [], visits: [], ...p };
     state.people.push(person);
-    state.activeId = person.id;
+    if (SELF) setSelf(person.id); else state.activeId = person.id;
   }
   save();
 }
@@ -100,13 +103,11 @@ export function upsertMed(personId, med) {
   let m = p.meds.find((x) => x.id === med.id);
   if (m) Object.assign(m, med);
   else { m = { id: uid(), active: true, ...med }; p.meds.push(m); }
-  emitOp(personId, { type: 'upsertMed', med: { ...m } });
   save();
 }
 export function deleteMed(personId, medId) {
   const p = findPerson(personId); if (!p) return;
   p.meds = p.meds.filter((m) => m.id !== medId);
-  emitOp(personId, { type: 'deleteMed', id: medId });
   save();
 }
 export function markRefilled(personId, medId) {
@@ -114,7 +115,6 @@ export function markRefilled(personId, medId) {
   if (!m) return;
   m.lastFilled = todayISO();
   if (m.refillsLeft !== '' && m.refillsLeft != null && Number(m.refillsLeft) > 0) m.refillsLeft = Number(m.refillsLeft) - 1;
-  emitOp(personId, { type: 'upsertMed', med: { ...m } });
   save();
 }
 
@@ -140,7 +140,6 @@ export function toggleDose(personId, medId, time, date = todayISO()) {
   const day = (log[date] ||= {});
   const k = medId + '@' + time;
   if (day[k]) delete day[k]; else day[k] = new Date().toISOString();
-  emitOp(personId, { type: 'dose', date, k, taken: !!day[k] });
   // keep only the last 60 days of history
   Object.keys(log).filter((d) => daysBetween(d, todayISO()) > 60).forEach((d) => delete log[d]);
   save();
@@ -151,13 +150,11 @@ export function upsertVisit(personId, visit) {
   const p = findPerson(personId); if (!p) return;
   let v = p.visits.find((x) => x.id === visit.id);
   if (v) Object.assign(v, visit); else { v = { id: uid(), ...visit }; p.visits.push(v); }
-  emitOp(personId, { type: 'upsertVisit', visit: { ...v } });
   save();
 }
 export function deleteVisit(personId, visitId) {
   const p = findPerson(personId); if (!p) return;
   p.visits = p.visits.filter((v) => v.id !== visitId);
-  emitOp(personId, { type: 'deleteVisit', id: visitId });
   save();
 }
 
@@ -174,77 +171,39 @@ export function clearChat(personId) { state.chat[personId] = []; save(); }
 export function setSetting(k, v) { state.settings[k] = v; save(); }
 export function setMyName(n) { state.myName = String(n || '').trim().slice(0, 60); save(); }
 
-/* ---------- care circles & messages ---------- */
-export function setCircle(personId, circle) {
-  const p = findPersonById(personId); if (!p) return;
-  if (circle) p.circle = { lastMsgId: 0, ...circle }; else delete p.circle;
-  save();
-}
-/** Add a person who arrived through an invite (or replace the self record in My Health). */
-export function addSharedPerson(data, circle, { replaceAll = false } = {}) {
-  const person = { ...data, id: uid(), meds: data.meds || [], visits: data.visits || [], circle: { lastMsgId: 0, ...circle } };
-  if (replaceAll) { state.people = [person]; state.doseLog = {}; state.messages = {}; state.chat = {}; }
-  else state.people.push(person);
-  state.activeId = person.id;
-  save();
-  return person;
-}
+/* ---------- messages between the caregiver and the person ----------
+   One conversation per person. role is 'caregiver' or 'patient'; kind is
+   'text', 'refill' (refill request) or 'help' (help alert). */
 export const messagesFor = (pid) => (state.messages[pid] ||= []);
-export function ackHelp(pid) {
-  const msgs = messagesFor(pid);
-  state.ackHelp = { ...(state.ackHelp || {}), [pid]: msgs.length ? msgs[msgs.length - 1].id : 0 };
+export function sendMessage(pid, role, name, kind, body) {
+  body = String(body || '').trim(); if (!body) return null;
+  const now = new Date().toISOString();
+  const m = { id: uid(), role, name: String(name || '').slice(0, 60), kind: kind || 'text', body: body.slice(0, 2000), created_at: now };
+  const arr = messagesFor(pid);
+  arr.push(m);
+  if (arr.length > 300) arr.splice(0, arr.length - 300);
   save();
+  return m;
 }
-/** Help requests from the other side that nobody on this device has responded to yet (last 24 h). */
-export function openHelp(pid, myRole) {
-  const ack = state.ackHelp?.[pid] || 0;
-  return messagesFor(pid).filter((m) => m.kind === 'help' && m.role !== myRole && m.id > ack && Date.now() - new Date(m.created_at) < 86400000);
+const readMap = (role) => ((state.readBy ||= { caregiver: {}, patient: {} })[role] ||= {});
+export function unreadFor(pid, myRole) {
+  const since = readMap(myRole)[pid] || '';
+  return messagesFor(pid).filter((m) => m.role !== myRole && m.created_at > since);
 }
-export function unreadFor(pid, myRole, myName) {
-  const last = state.lastRead[pid] || 0;
-  return messagesFor(pid).filter((m) => m.id > last && m.kind !== 'system' && !(m.role === myRole && m.name === myName));
+export function markRead(pid, myRole) {
+  const msgs = messagesFor(pid); const last = msgs.length ? msgs[msgs.length - 1].created_at : '';
+  if (last && (readMap(myRole)[pid] || '') < last) { readMap(myRole)[pid] = last; save(); }
 }
-export function markRead(pid) {
-  const msgs = messagesFor(pid); const max = msgs.length ? msgs[msgs.length - 1].id : 0;
-  if ((state.lastRead[pid] || 0) < max) { state.lastRead[pid] = max; save(); }
+/** Help alerts from the person that the caregiver hasn't answered or dismissed (last 24 h). */
+export function openHelp(pid) {
+  const ack = state.helpAck?.[pid] || '';
+  return messagesFor(pid).filter((m) => m.kind === 'help' && m.role === 'patient' && m.created_at > ack && Date.now() - new Date(m.created_at) < 86400000);
 }
-/** Name of the most recent other-side member of the circle (for "Ask Kevin to pick it up"). */
-export function otherName(pid, myRole) {
-  const want = myRole === 'patient' ? 'caregiver' : 'patient';
-  const m = [...messagesFor(pid)].reverse().find((x) => x.role === want && x.name);
-  return m?.name || '';
-}
-
-/**
- * Merge what the server sent. data/doses are skipped while local changes are still
- * being sent (the caller passes null), so nothing typed locally is overwritten.
- * Returns the newly-arrived messages.
- */
-export function applyRemote(pid, { data, version, doses, messages }) {
-  const p = findPersonById(pid); if (!p?.circle) return [];
-  const before = JSON.stringify([p, state.doseLog[pid] || {}]);
-  if (data && version !== p.circle.version) {
-    const keep = { id: p.id, circle: p.circle };
-    Object.keys(p).forEach((k) => delete p[k]);
-    Object.assign(p, { meds: [], visits: [] }, data, keep);
-    p.circle.version = version;
-  }
-  if (doses) {
-    const log = (state.doseLog[pid] ||= {});
-    const fresh = {};
-    doses.forEach((d) => { (fresh[d.date] ||= {})[d.k] = d.taken_at; });
-    for (let i = 0; i <= 7; i++) { const day = addDays(todayISO(), -i); log[day] = fresh[day] || {}; }
-  }
-  let added = [];
-  if (messages?.length) {
-    const arr = messagesFor(pid); const ids = new Set(arr.map((m) => m.id));
-    added = messages.filter((m) => !ids.has(m.id));
-    arr.push(...added); arr.sort((a, b) => a.id - b.id);
-    if (arr.length > 300) arr.splice(0, arr.length - 300);
-    p.circle.lastMsgId = Math.max(p.circle.lastMsgId || 0, ...arr.map((m) => m.id));
-  }
-  if (added.length || before !== JSON.stringify([p, state.doseLog[pid] || {}])) save();
-  return added;
+export function ackHelp(pid) { state.helpAck = { ...(state.helpAck || {}), [pid]: new Date().toISOString() }; save(); }
+/** Name the person sees for their caregiver ("Ask Kevin to pick it up"). */
+export function caregiverName(pid) {
+  const m = [...messagesFor(pid)].reverse().find((x) => x.role === 'caregiver' && x.name);
+  return m?.name || state.myName || '';
 }
 
 /* ---------- import / export / demo ---------- */
@@ -291,8 +250,17 @@ export function loadSample() {
       { id: uid(), date: addDays(t, 9), time: '11:00', doctor: 'Dr. Maria Alvarez', specialty: 'Neurology', location: 'Memory Clinic', reason: 'Memory follow-up', questions: 'He seems dizzy when he stands up. Is that from his medications?', notes: '' },
     ],
   };
-  if (SELF) mom.relationship = 'self';
-  state = { ...blank(), people: SELF ? [mom] : [mom, dad], activeId: mom.id, myName: SELF ? 'Margaret' : 'Kevin' };
+  state = { ...blank(), people: [mom, dad], activeId: mom.id, myName: 'Kevin' };
+  const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  state.messages[mom.id] = [
+    { id: uid(), role: 'caregiver', name: 'Kevin', kind: 'text', body: "Hi Mom! I set up CareKeeper so we can keep track of your medicines together. Check them off here when you take them.", created_at: ago(26) },
+    { id: uid(), role: 'patient', name: 'Margaret', kind: 'text', body: 'Thank you sweetheart. I took my morning pills ✓', created_at: ago(25) },
+  ];
+  state.messages[dad.id] = [
+    { id: uid(), role: 'caregiver', name: 'Kevin', kind: 'text', body: 'Hi Dad, your memory clinic visit is next week. I will drive you.', created_at: ago(30) },
+  ];
+  state.readBy = { caregiver: { [mom.id]: ago(1), [dad.id]: ago(1) }, patient: { [mom.id]: ago(1), [dad.id]: ago(1) } };
+  if (SELF) setSelf(mom.id);
   // pre-check this morning's doses so the demo looks lived-in
   state.doseLog[mom.id] = { [t]: { [mom.meds[0].id + '@08:00']: new Date().toISOString(), [mom.meds[1].id + '@08:00']: new Date().toISOString() } };
   save();
@@ -302,7 +270,7 @@ export function loadSample() {
 export function personSummary(p, today = todayISO()) {
   if (!p) return null;
   return {
-    name: p.name, relationship: p.relationship, age: p.age,
+    name: p.name, relationship: SELF ? "self" : p.relationship, age: p.age,
     conditions: p.conditions, allergies: p.allergies, primaryDoctor: p.doctor, pharmacy: p.pharmacy,
     today,
     medications: p.meds.filter((m) => m.active !== false).map((m) => {

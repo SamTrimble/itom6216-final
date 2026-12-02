@@ -233,3 +233,23 @@ body.self-portal .stat-num { font-size: 2rem; }
   #print-area .lines { height: 2.6in; background: repeating-linear-gradient(transparent, transparent 27px, #bbb 28px); }
   #print-area .foot { margin-top: 2em; font-size: 9pt; color: #555; }
 }
+
+/* who-are-you picker + caregiver inbox */
+.who-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.who-card { font: inherit; background: #fff; border: 2px solid var(--line); border-radius: 16px; padding: 1.3rem 1rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: .4rem; font-size: 1.1rem; }
+.who-card:hover { border-color: var(--teal); }
+.who-card.ghost { border-style: dashed; }
+.who-card .avatar { width: 64px; height: 64px; font-size: 1.8rem; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--teal-2); color: var(--teal); display: inline-grid; place-items: center; font-weight: 700; flex: none; }
+.who-me { font-weight: 600; }
+.inbox { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 1rem; align-items: start; }
+.inbox-list { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+.convo { font: inherit; width: 100%; display: flex; align-items: center; gap: .7rem; padding: .8rem 1rem; border: 0; border-bottom: 1px solid var(--line); background: #fff; cursor: pointer; text-align: left; }
+.convo:last-child { border-bottom: 0; }
+.convo:hover { background: #f6faf9; }
+.convo.active { background: var(--teal-2); box-shadow: inset 4px 0 0 var(--teal); }
+.convo-text { flex: 1; min-width: 0; line-height: 1.35; }
+.convo-text small { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-head { display: flex; align-items: center; gap: .7rem; padding: .8rem 1.2rem; border-bottom: 1px solid var(--line); }
+.push-right { margin-left: auto; }
+@media (max-width: 900px) { .inbox { grid-template-columns: 1fr; } .inbox-list { display: flex; overflow-x: auto; } .convo { border-bottom: 0; border-right: 1px solid var(--line); min-width: 200px; } }

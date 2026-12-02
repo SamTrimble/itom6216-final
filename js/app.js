@@ -1,7 +1,6 @@
 import { CONFIG } from './config.js';
 import { PORTAL, SELF, MY_ROLE, portalUrl, goToPortal } from './portal.js';
 import * as S from './store.js';
-import * as sync from './sync.js';
 import { getLabel, getReportedReactions, getRecalls, drugLinks, checkInteractions, trimText } from './drugdata.js';
 import { ask, md, speakable, emergencyNotice, readingLinks } from './chat.js';
 
@@ -31,7 +30,8 @@ const TABS = () => [
   ['messages', 'Messages'], ['drugs', 'Drug lookup'], ['ask', 'AI 🎤', 'mobile-only'],
 ];
 function totalUnread() {
-  return S.getState().people.reduce((n, x) => n + S.unreadFor(x.id, MY_ROLE, S.getState().myName).length, 0);
+  if (SELF) { const p = person(); return p ? S.unreadFor(p.id, MY_ROLE).length : 0; }
+  return S.getState().people.reduce((n, x) => n + S.unreadFor(x.id, MY_ROLE).length, 0);
 }
 
 function render() {
@@ -47,12 +47,10 @@ function render() {
   const unread = totalUnread();
   document.title = `${unread ? `(${unread}) ` : ''}CareKeeper ${SELF ? 'My Health' : 'Caregiver'}`;
   $('#tabs').innerHTML = TABS().map(([id, label, cls]) => {
-    const n = id === 'messages' && p ? S.unreadFor(p.id, MY_ROLE, S.getState().myName).length : 0;
+    const n = id === 'messages' ? totalUnread() : 0;
     return `<button class="tab ${cls || ''} ${view === id ? 'active' : ''}" data-view="${id}">${label}${n ? ` <span class="badge">${n}</span>` : ''}</button>`;
   }).join('');
-  $('#sync-dot').hidden = !p?.circle;
-  $('#sync-dot').className = `sync-dot ${sync.getStatus()}`;
-  $('#sync-dot').title = sync.getStatus() === 'offline' ? 'Offline: changes will send when the connection is back' : 'Connected: changes are shared live';
+  $('#me-name').textContent = SELF && p ? p.name : '';
 
   $('#person-select').innerHTML = people.length
     ? people.map((x) => `<option value="${x.id}" ${x.id === p?.id ? 'selected' : ''}>${esc(x.name)}${x.relationship ? ` (${esc(x.relationship)})` : ''}</option>`).join('')
@@ -62,7 +60,8 @@ function render() {
   document.body.classList.toggle('chat-view', view === 'ask');
 
   const v = $('#view');
-  if (!p && view !== 'drugs' && view !== 'ask') v.innerHTML = welcomeView();
+  if (!p && SELF && view !== 'drugs' && view !== 'ask') v.innerHTML = whoAreYouView();
+  else if (!p && view !== 'drugs' && view !== 'ask') v.innerHTML = welcomeView();
   else if (view === 'today') v.innerHTML = todayView(p);
   else if (view === 'meds') v.innerHTML = medsView(p);
   else if (view === 'visits') v.innerHTML = visitsView(p);
@@ -71,7 +70,7 @@ function render() {
   else v.innerHTML = '';
   drafts.forEach(([id, val, focused]) => { const el = document.getElementById(id); if (el && val) el.value = val; if (el && focused) el.focus(); });
   if (view === 'today' && p) runInteractionCard(p);
-  if (view === 'messages' && p) { const t = $('#thread'); if (t) t.scrollTop = t.scrollHeight; if (!document.hidden) setTimeout(() => S.markRead(p.id), 0); }
+  if (view === 'messages' && p) { const t = $('#thread'); if (t) t.scrollTop = t.scrollHeight; if (!document.hidden) setTimeout(() => S.markRead(p.id, MY_ROLE), 0); }
   renderChat();
 }
 
@@ -87,21 +86,28 @@ function chooserView() {
         <span class="portal-emoji">🧑‍⚕️</span><h2>I manage my own health</h2>
         <p>I want to track my own medicines and appointments, and stay in touch with my family.</p><span class="btn primary">Open My Health portal →</span></button>
     </div>
-    <form class="card code-form" data-form="code">
-      <label for="code-input"><strong>Got a care code from family?</strong> Enter it to connect.</label>
-      <div class="row gap"><input id="code-input" name="code" placeholder="ABCD-EFGH-JKLM" autocomplete="off" required><button class="btn">Connect</button></div>
-    </form>
-    <p class="muted small center">No account needed. Records stay in your browser unless you choose to share them with family.</p></div>`;
+    <p class="muted small center">No account needed. Both portals share the same records on this device, so family can message each other right here.</p></div>`;
+}
+
+/** My Health portal: pick which person you are (people the caregiver already added). */
+function whoAreYouView() {
+  const people = S.getState().people;
+  if (!people.length) return welcomeView();
+  return `<div class="card welcome">
+    <h2>Who are you?</h2>
+    <p class="muted">Tap your name to see your medicines, appointments and messages from your family.</p>
+    <div class="who-grid">${people.map((x) => `<button class="who-card" data-action="pick-self" data-id="${x.id}"><span class="avatar">${esc((x.name || '?')[0])}</span><strong>I'm ${esc(x.name)}</strong>${x.age ? `<small class="muted">Age ${esc(x.age)}</small>` : ''}</button>`).join('')}
+      <button class="who-card ghost" data-action="add-person"><span class="avatar">+</span><strong>I'm someone new</strong><small class="muted">Set up my profile</small></button></div>
+  </div>`;
 }
 
 function welcomeView() {
   if (SELF) return `<div class="card welcome">
     <h2>Your medicines, refills and appointments, all in one place.</h2>
     <p>Check off your doses, see when refills are due, keep your appointment questions, and ask about any medicine by typing or talking. Answers come from <strong>official FDA drug labels</strong>.</p>
-    <p>You can also connect with a family member so they can help, and message them right here.</p>
+    <p>Your family caregiver can see your medicines and message you right here.</p>
     <div class="row gap wrap">
       <button class="btn primary" data-action="add-person">Set up my profile</button>
-      <button class="btn" data-action="enter-code">I have a care code from family</button>
       <button class="btn ghost" data-action="load-sample">Try a demo</button>
     </div></div>`;
   return `<div class="card welcome">
@@ -112,7 +118,6 @@ function welcomeView() {
     <div class="row gap">
       <button class="btn primary" data-action="add-person">+ Add the person you care for</button>
       <button class="btn" data-action="load-sample">Try it with a sample family</button>
-      <button class="btn ghost" data-action="enter-code">I have a care code</button>
     </div></div>`;
 }
 
@@ -133,7 +138,7 @@ function todayView(p) {
   ${SELF ? '' : alertsHTML(p)}
   <div class="page-head"><div><h2>${SELF ? `${greeting()}, ${esc(p.name)}` : `${esc(p.name)}'s day`}</h2><p class="muted">${fmtDate(today, { weekday: 'long', month: 'long', day: 'numeric' })}${p.age ? ` · Age ${esc(p.age)}` : ''}${p.allergies ? ` · Allergies: ${esc(p.allergies)}` : ''}</p></div>
   <div class="row gap wrap">${SELF ? '<button class="btn help-btn" data-action="help">🚨 I need help</button>' : ''}
-  ${!p.circle && sync.enabled() ? `<button class="btn" data-action="connect">${SELF ? '👪 Connect with family' : `🔗 Connect with ${esc(p.name)}`}</button>` : ''}
+  ${SELF ? '' : `<button class="btn" data-action="message-person" data-id="${p.id}">💬 Message ${esc(p.name)}</button>`}
   <button class="btn ghost" data-action="edit-person">Edit profile</button></div></div>
 
   <div class="stats">
@@ -159,7 +164,7 @@ function todayView(p) {
       <h3>Refills coming up</h3>
       ${refills.length ? `<ul class="list">${refills.map(({ m, r }) => `
         <li><div><strong>${esc(m.name)}</strong> ${esc(m.strength || '')}<br><small class="muted">${daysTxt(r.daysLeft)} · ${refillByTxt(r.refillBy)}${m.refillsLeft !== '' && m.refillsLeft != null ? ` · ${esc(m.refillsLeft)} refills left` : ''}</small></div>
-        <div class="row gap wrap end">${SELF && p.circle ? `<button class="btn small primary" data-action="refill-request" data-med="${m.id}">Ask ${esc(S.otherName(p.id, MY_ROLE) || 'family')} to pick up</button>` : ''}
+        <div class="row gap wrap end">${SELF ? `<button class="btn small primary" data-action="refill-request" data-med="${m.id}">Ask ${esc(S.caregiverName(p.id) || 'family')} to pick up</button>` : ''}
         <button class="btn small" data-action="refilled" data-med="${m.id}">Picked up</button></div></li>`).join('')}</ul>
         ${p.pharmacy ? `<p class="muted small">Pharmacy: ${esc(p.pharmacy)} ${p.pharmacyPhone ? `· <a href="tel:${esc(p.pharmacyPhone)}">${esc(p.pharmacyPhone)}</a>` : ''}</p>` : ''}`
         : '<p class="muted">Nothing is due in the next 7 days.</p>'}
@@ -176,9 +181,8 @@ function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good mor
 
 /** Caregiver: unread help / refill requests from the patient, shown on Today. */
 function alertsHTML(p) {
-  if (!p.circle) return '';
-  const help = S.openHelp(p.id, MY_ROLE).slice(-1);
-  const refills = S.unreadFor(p.id, MY_ROLE, S.getState().myName).filter((m) => m.kind === 'refill').slice(-2);
+  const help = S.openHelp(p.id).slice(-1);
+  const refills = S.unreadFor(p.id, MY_ROLE).filter((m) => m.kind === 'refill').slice(-2);
   return help.map((m) => `<div class="card alert-red row between wrap">
       <div>🚨 <strong>${esc(m.name || p.name)} asked for help</strong> ${timeAgo(m.created_at)}: ${esc(m.body)}</div>
       <div class="row gap wrap"><button class="btn small primary" data-action="reply-help" data-text="I got your message. Calling you right now.">Reply "Calling you now"</button>
@@ -387,7 +391,7 @@ function suggestions(p) {
 
 function renderChat() {
   const p = person();
-  const pid = p?.id || '_none';
+  const pid = (SELF ? 'me:' : '') + (p?.id || '_none');
   const msgs = S.chatFor(pid);
   $('#chat-who').textContent = p ? (SELF ? 'About your medicines' : `About ${p.name}'s care`) : 'Medication questions';
   $('#speak-toggle').checked = !!S.getState().settings.speak;
@@ -411,7 +415,7 @@ function msgHTML(m) {
 
 async function sendQuestion(q) {
   q = (q || '').trim(); if (!q || busy) return;
-  const p = person(); const pid = p?.id || '_none';
+  const p = person(); const pid = (SELF ? 'me:' : '') + (p?.id || '_none');
   const history = S.chatFor(pid).map((m) => ({ role: m.role, content: m.content }));
   S.pushChat(pid, { role: 'user', content: q });
   if (window.matchMedia('(max-width: 900px)').matches && view !== 'ask') { view = 'ask'; render(); }
@@ -455,144 +459,72 @@ function speak(text) {
   const check = setInterval(() => { if (!speechSynthesis.speaking) { $('#stop-speak').hidden = true; clearInterval(check); } }, 400);
 }
 
-/* ---------------- Messages (care circle) ---------------- */
+/* ---------------- Messages ---------------- */
 const QUICK = {
   patient: ['I took my morning medicines ✓', 'I took my evening medicines ✓', 'Please call me when you can', "I'm not feeling well today", 'Everything is fine today 😊'],
   caregiver: ['Did you take your evening medicines?', "I'll pick up your refill today", 'Calling you in a few minutes', 'Remember your appointment tomorrow', 'Love you! ❤️'],
 };
 
 function messagesView(p) {
-  if (!p.circle) {
-    return `<div class="page-head"><div><h2>Messages</h2></div></div>
-    <div class="card welcome">
-      <h2>${SELF ? 'Stay in touch with the family member who helps you' : `Give ${esc(p.name)} a portal of their own`}</h2>
-      <p>${SELF
-        ? 'Invite a son, daughter or other caregiver. They\'ll see your medicines, refills and appointments, see when you check off a dose, and you can message each other here, including a one-tap <strong>"Please pick up my refill"</strong> and an <strong>"I need help"</strong> button.'
-        : `${esc(p.name)} gets the <strong>My Health portal</strong>, a simpler, large-print view to check off doses, see appointments, ask the AI and message you. You'll see every dose ${esc(p.name)} checks off, refill requests and help alerts here, live.`}</p>
-      ${sync.enabled()
-        ? `<button class="btn primary" data-action="connect">${SELF ? '👪 Invite a family caregiver' : `🔗 Connect with ${esc(p.name)}`}</button>`
-        : '<p class="muted">Sharing and messaging need the CareKeeper server. Add the Worker URL in <code>js/config.js</code> (see README).</p>'}
-    </div>`;
-  }
-  const me = S.getState().myName;
   const msgs = S.messagesFor(p.id);
-  const other = S.otherName(p.id, MY_ROLE);
-  return `
-  <div class="page-head"><div><h2>Messages</h2><p class="muted">${SELF ? (other ? `With ${esc(other)} and your care circle` : 'With your care circle') : `With ${esc(p.name)} and other caregivers`} · <span class="live">● live</span></p></div>
-    <div class="row gap wrap">${p.circle.invites ? '<button class="btn small" data-action="show-invites">Invite links</button>' : ''}
-    <button class="btn small ghost danger" data-action="stop-sharing">Stop sharing on this device</button></div></div>
-  <div class="card thread-card">
-    <div id="thread" class="thread">${msgs.length ? msgs.map((m) => msgBubble(m, me)).join('') : '<p class="muted center">No messages yet. Say hello!</p>'}</div>
+  const cg = S.caregiverName(p.id);
+  const thread = `<div class="card thread-card">
+    <div class="thread-head">${SELF
+      ? `<span class="avatar">${esc((cg || 'F')[0])}</span><div><strong>${esc(cg || 'Your family')}</strong><br><small class="muted">Your caregiver</small></div>`
+      : `<span class="avatar">${esc(p.name[0])}</span><div><strong>${esc(p.name)}</strong>${p.relationship ? ` <span class="muted">(${esc(p.relationship)})</span>` : ''}<br><small class="muted">Sees your messages in their My Health portal</small></div>
+         <a class="btn small ghost push-right" href="${portalUrl('me', `&as=${p.id}`)}" target="_blank" rel="noopener">Open ${esc(p.name)}'s portal ↗</a>`}</div>
+    <div id="thread" class="thread">${msgs.length ? msgs.map((m) => msgBubble(m)).join('') : `<p class="muted center">No messages yet. Say hello to ${SELF ? esc(cg || 'your family') : esc(p.name)}!</p>`}</div>
     <div class="chips quick">${QUICK[MY_ROLE].map((q) => `<button class="chip" data-action="quick-msg" data-text="${esc(q)}">${esc(q)}</button>`).join('')}</div>
     <form class="msg-input" data-form="msg">
       <button type="button" id="msg-mic" class="mic" data-action="msg-mic" aria-label="Speak your message">🎤</button>
-      <input id="msg-input" autocomplete="off" placeholder="Write a message${SELF && other ? ` to ${esc(other)}` : ''}…" aria-label="Message">
+      <input id="msg-input" autocomplete="off" placeholder="Message ${SELF ? esc(cg || 'your family') : esc(p.name)}…" aria-label="Message">
       <button class="btn primary">Send</button>
     </form>
   </div>`;
+  if (SELF) return `<div class="page-head"><div><h2>Messages</h2></div></div>${thread}`;
+
+  // Caregiver: pick a person on the left, conversation on the right
+  const people = S.getState().people;
+  return `<div class="page-head"><div><h2>Messages</h2><p class="muted">Select a person to message</p></div></div>
+  <div class="inbox">
+    <div class="inbox-list">${people.map((x) => {
+      const last = S.messagesFor(x.id).slice(-1)[0];
+      const n = S.unreadFor(x.id, MY_ROLE).length;
+      return `<button class="convo ${x.id === p.id ? 'active' : ''}" data-action="message-person" data-id="${x.id}">
+        <span class="avatar">${esc(x.name[0])}</span>
+        <span class="convo-text"><strong>${esc(x.name)}</strong>${x.relationship ? ` <small class="muted">${esc(x.relationship)}</small>` : ''}<br>
+        <small class="muted">${last ? `${last.role === MY_ROLE ? 'You: ' : ''}${esc(last.body.slice(0, 40))}${last.body.length > 40 ? '…' : ''}` : 'No messages yet'}</small></span>
+        ${n ? `<span class="badge">${n}</span>` : ''}</button>`;
+    }).join('')}</div>
+    ${thread}
+  </div>`;
 }
 
-function msgBubble(m, me) {
+function msgBubble(m) {
   if (m.kind === 'system') return `<div class="m-system">${esc(m.body)} · ${timeAgo(m.created_at)}</div>`;
-  const mine = m.role === MY_ROLE && m.name === me;
-  const who = mine ? 'You' : `${esc(m.name || (m.role === 'patient' ? 'Patient' : 'Caregiver'))}${m.role === 'caregiver' && SELF ? '' : ''}`;
+  const mine = m.role === MY_ROLE;
+  const who = mine ? 'You' : esc(m.name || (m.role === 'patient' ? person()?.name || 'Patient' : 'Caregiver'));
   const tag = m.kind === 'help' ? '<span class="m-tag red">🚨 Help request</span>' : m.kind === 'refill' ? '<span class="m-tag amber">💊 Refill request</span>' : '';
   return `<div class="m ${mine ? 'mine' : 'theirs'} ${m.kind}">
     <div class="m-meta">${who} · ${clock(m.created_at)} <span class="muted">${timeAgo(m.created_at)}</span></div>
     <div class="m-body">${tag}${esc(m.body)}</div></div>`;
 }
 
-function sendMsg(kind, body) {
-  const p = person(); body = (body || '').trim();
-  if (!p?.circle || !body) return;
-  sync.sendMessage(p, kind, body);
+function sendMsg(kind, body, then) {
+  const p = person(); if (!p || !(body || '').trim()) return;
+  if (!SELF && !S.getState().myName) { askName(() => sendMsg(kind, body, then)); return; }
+  S.sendMessage(p.id, MY_ROLE, SELF ? p.name : S.getState().myName, kind, body);
+  S.markRead(p.id, MY_ROLE);
+  then?.();
 }
 
-/* ---- connect / invite / join ---- */
 function askName(then) {
-  const st = S.getState();
-  const guess = st.myName || (SELF ? person()?.name : '') || '';
   openForm({
     title: 'Your name',
-    fields: [{ name: 'name', label: SELF ? 'Your first name (shown to your family)' : 'Your first name (shown in messages)', value: guess, required: true, placeholder: SELF ? 'Margaret' : 'Kevin', full: true }],
+    fields: [{ name: 'name', label: 'Your first name (shown in messages)', value: S.getState().myName, required: true, placeholder: 'Kevin', full: true }],
     submitLabel: 'Continue',
     onSubmit: (d) => { S.setMyName(d.name); setTimeout(then, 0); },
   });
-}
-
-async function connect() {
-  const p = person(); if (!p) return;
-  if (!sync.enabled()) { toast('Add the CareKeeper server URL in js/config.js first (see README).'); return; }
-  if (!S.getState().myName) return askName(connect);
-  try {
-    toast('Creating a private care circle…');
-    const d = await sync.createCircle(p, MY_ROLE);
-    askNotifications();
-    showInvites(d.invites);
-  } catch (e) { alert(`Couldn't connect: ${e.message}`); }
-}
-
-function showInvites(invites) {
-  const p = person(); invites ||= p?.circle?.invites; if (!invites) return;
-  const otherRole = SELF ? 'caregiver' : 'patient';
-  const link = portalUrl(SELF ? 'care' : 'me', `#join=${invites[otherRole]}`);
-  const cgLink = portalUrl('care', `#join=${invites.caregiver}`);
-  const dlg = $('#dlg');
-  dlg.innerHTML = `<div class="form">
-    <h3>${SELF ? 'Invite your family caregiver' : `Invite ${esc(p.name)} to the My Health portal`}</h3>
-    <p>Send this private link by text or email. ${SELF ? 'It opens their Caregiver portal' : `It opens ${esc(p.name)}'s own simple portal`}, already connected to you.</p>
-    <div class="invite"><input readonly value="${esc(link)}" id="inv-link"><button class="btn small" data-action="copy" data-text="${esc(link)}">Copy</button>
-      <a class="btn small primary" href="${esc(link)}" target="_blank" rel="noopener">Open in new tab</a></div>
-    <p>Or read them this <strong>care code</strong> over the phone (they choose "I have a care code"):</p>
-    <p class="care-code">${sync.formatCode(invites[otherRole])}</p>
-    ${!SELF ? `<details><summary>Invite another caregiver (brother, sister, aide…)</summary>
-      <div class="invite"><input readonly value="${esc(cgLink)}"><button class="btn small" data-action="copy" data-text="${esc(cgLink)}">Copy</button></div>
-      <p class="muted small">Care code: <strong>${sync.formatCode(invites.caregiver)}</strong></p></details>` : ''}
-    <p class="muted small">Anyone with this link or code can see and edit ${possL(p)} medication record, so share it only with people you trust.</p>
-    <div class="row end"><button class="btn primary" data-close>Done</button></div></div>`;
-  dlg.querySelector('[data-close]').onclick = () => dlg.close();
-  dlg.showModal();
-}
-
-function enterCode() {
-  openForm({
-    title: 'Enter a care code',
-    fields: [{ name: 'code', label: 'Care code', placeholder: 'ABCD-EFGH-JKLM', required: true, full: true, hint: 'Your family member can find it under Messages → Invite links.' }],
-    submitLabel: 'Connect',
-    onSubmit: (d) => setTimeout(() => routeCode(d.code), 0),
-  });
-}
-
-/** A code was typed somewhere: find out which portal it belongs to, then join there. */
-async function routeCode(code) {
-  if (!sync.enabled()) { alert('Sharing needs the CareKeeper server URL in js/config.js (see README).'); return; }
-  try {
-    const d = await sync.peek(code);
-    const want = d.role === 'patient' ? 'me' : 'care';
-    if (want !== PORTAL) { goToPortal(want, `#join=${code.replace(/[^A-Za-z0-9]/g, '')}`); return; }
-    joinCircle(code);
-  } catch (e) { alert(e.message); }
-}
-
-async function joinCircle(code) {
-  const st = S.getState();
-  if (!st.myName) return askName(() => joinCircle(code));
-  try {
-    const d = await sync.peek(code);
-    const want = d.role === 'patient' ? 'me' : 'care';
-    if (want !== PORTAL) { goToPortal(want, `#join=${code}`); return; }
-    const existing = st.people.find((x) => x.circle?.id === d.circleId);
-    if (existing) { S.setCircle(existing.id, { ...existing.circle, token: code.toUpperCase().replace(/[^A-Z0-9]/g, '') }); S.setActive(existing.id); toast('Already connected'); return; }
-    if (SELF && st.people.length && !confirm('Connecting will replace the records on this device with the shared record from your family. Continue?')) return;
-    const j = await sync.join(code);
-    const pp = S.addSharedPerson(j.data, { id: j.circleId, token: code.toUpperCase().replace(/[^A-Z0-9]/g, ''), role: j.role, version: j.version }, { replaceAll: SELF });
-    await sync.pollOne(pp.id).catch(() => {});
-    interactionCache.clear();
-    view = SELF ? 'today' : 'messages';
-    render();
-    askNotifications();
-    toast(SELF ? 'Connected with your family ✓' : `Connected with ${j.data.name} ✓`);
-  } catch (e) { alert(`Couldn't connect: ${e.message}`); }
 }
 
 /* ---- help button (My Health portal) ---- */
@@ -603,19 +535,15 @@ function helpDialog() {
     <h3>Do you need help?</h3>
     <a class="btn big red" href="tel:911">📞 Emergency: call 911</a>
     <p class="muted small">Chest pain, trouble breathing, signs of stroke, a bad fall or heavy bleeding: call 911.<br>Took too much medicine or the wrong one? Poison Control: <a href="tel:18002221222">1-800-222-1222</a></p>
-    ${p?.circle ? `<button class="btn big primary" data-action="send-help">💬 Ask ${esc(S.otherName(p.id, MY_ROLE) || 'my family')} to call me</button>` : '<p>Connect with a family member (Messages tab) to send them a help alert from here.</p>'}
+    <button class="btn big primary" data-action="send-help">💬 Ask ${esc(S.caregiverName(p.id) || 'my family')} to call me</button>
     <div class="row end"><button class="btn ghost" data-close>Cancel</button></div></div>`;
   dlg.querySelector('[data-close]').onclick = () => dlg.close();
   dlg.showModal();
 }
 
 /* ---- notifications for new messages ---- */
-function askNotifications() {
-  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* ignore */ }
-}
 function onNewMessages(p, added) {
-  const me = S.getState().myName;
-  const incoming = added.filter((m) => m.kind !== 'system' && !(m.role === MY_ROLE && m.name === me));
+  const incoming = added.filter((m) => m.kind !== 'system' && m.role !== MY_ROLE);
   if (!incoming.length) return;
   const last = incoming[incoming.length - 1];
   const text = `${last.kind === 'help' ? '🚨 ' : last.kind === 'refill' ? '💊 ' : ''}${last.name || p.name}: ${last.body}`;
@@ -672,7 +600,6 @@ function personForm(p = {}) {
     ],
     extra: p.id ? `<p class="small"><a href="#" class="danger" data-action="delete-person">Delete ${esc(p.name)} and all their records</a></p>` : '',
     onSubmit: (d) => {
-      if (SELF) { d.relationship = 'self'; if (!S.getState().myName) S.setMyName(d.name); }
       S.upsertPerson({ ...(p.id ? { id: p.id } : {}), ...d }); toast('Saved');
     },
   });
@@ -836,19 +763,19 @@ document.addEventListener('click', async (e) => {
       toast('Refill request sent ✓'); break;
     }
     case 'help': helpDialog(); break;
-    case 'reply-help': sendMsg('text', el.dataset.text); S.ackHelp(p.id); toast('Reply sent'); break;
+    case 'reply-help': sendMsg('text', el.dataset.text, () => { S.ackHelp(p.id); toast('Reply sent'); }); break;
     case 'ack-help': S.ackHelp(p.id); break;
-    case 'reply-refill': sendMsg('text', el.dataset.text); S.markRead(p.id); toast('Reply sent'); break;
-    case 'send-help': sendMsg('help', 'I need help. Please call me as soon as you can.'); $('#dlg').close(); toast('Help request sent. Your family has been alerted.'); break;
-    case 'connect': connect(); break;
-    case 'show-invites': showInvites(); break;
+    case 'reply-refill': sendMsg('text', el.dataset.text, () => toast('Reply sent')); break;
+    case 'message-person': S.setActive(el.dataset.id); view = 'messages'; render(); break;
+    case 'pick-self': S.setSelf(el.dataset.id); view = 'today'; interactionCache.clear(); break;
+    case 'switch-self': S.setSelf(null); view = 'today'; break;
+    case 'my-name': askName(() => toast('Name saved')); break;
+    case 'send-help': sendMsg('help', 'I need help. Please call me as soon as you can.'); $('#dlg').close(); toast(`Help request sent to ${S.caregiverName(p.id) || 'your family'}.`); break;
     case 'copy': navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied'), () => toast('Select the text and copy it')); break;
-    case 'enter-code': enterCode(); break;
     case 'choose-portal': goToPortal(el.dataset.portal); break;
     case 'switch-portal': goToPortal(SELF ? 'care' : 'me'); break;
     case 'choose-again': try { localStorage.removeItem('carekeeper.portal'); } catch (err) { /* ignore */ } location.href = location.pathname; break;
-    case 'stop-sharing': if (confirm('Stop sharing on this device? The shared record and messages stay with the rest of your care circle. You can rejoin with the care code.')) { S.setCircle(p.id, null); toast('Sharing stopped on this device'); } break;
-    case 'clear-chat': S.clearChat(p?.id || '_none'); break;
+    case 'clear-chat': S.clearChat((SELF ? 'me:' : '') + (p?.id || '_none')); break;
     case 'menu': $('#menu').classList.toggle('open'); return;
     case 'export': download(S.exportData(), `carekeeper-backup-${S.todayISO()}.json`, 'application/json'); toast('Backup downloaded'); break;
     case 'import': $('#import-file').click(); break;
@@ -862,7 +789,6 @@ document.addEventListener('submit', (e) => {
   if (f === 'drug-search') { e.preventDefault(); lookupDrug(new FormData(e.target).get('q')); }
   if (f === 'chat') { e.preventDefault(); const i = $('#chat-input'); const q = i.value; i.value = ''; sendQuestion(q); }
   if (f === 'msg') { e.preventDefault(); const i = $('#msg-input'); const q = i.value; i.value = ''; sendMsg('text', q); }
-  if (f === 'code') { e.preventDefault(); routeCode(new FormData(e.target).get('code')); }
 });
 
 $('#person-select').addEventListener('change', (e) => { S.setActive(e.target.value); drugState = { query: '', loading: false, result: null, error: '' }; });
@@ -877,14 +803,27 @@ if (!SR) $('#mic').title = 'Voice input works in Chrome or Edge';
 if ('speechSynthesis' in window) speechSynthesis.getVoices();
 
 S.subscribe(render);
-if (sync.enabled()) {
-  S.onOp((p, op) => sync.queueOp(p, op));
-  sync.onStatus(() => { const d = $('#sync-dot'); if (d) d.className = `sync-dot ${sync.getStatus()}`; });
-}
 render();
+
+// Live updates between the two portals: when the other tab saves, reload and show it.
+window.addEventListener('storage', (e) => {
+  if (e.key && e.key !== 'carekeeper.v1' && e.key !== 'carekeeper.me.person') return;
+  const before = new Map(S.getState().people.map((x) => [x.id, new Set(S.messagesFor(x.id).map((m) => m.id))]));
+  if (!S.reload() && e.key !== 'carekeeper.me.person') return;
+  S.getState().people.forEach((x) => {
+    const seen = before.get(x.id) || new Set();
+    const added = S.messagesFor(x.id).filter((m) => !seen.has(m.id));
+    if (added.length && (!SELF || x.id === person()?.id)) onNewMessages(x, added);
+  });
+  render();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'messages' && person()) S.markRead(person().id, MY_ROLE); });
+
 if (PORTAL) {
-  const m = location.hash.match(/join=([A-Za-z0-9-]+)/);
-  if (m) { history.replaceState(null, '', location.pathname + location.search); joinCircle(m[1]); }
-  sync.startPolling(onNewMessages, (p) => toast(`Sharing for ${p.name} was removed.`));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'messages' && person()) S.markRead(person().id); });
+  const params = new URLSearchParams(location.search);
+  if (SELF && params.get('as')) {
+    S.setSelf(params.get('as'));
+    params.delete('as');
+    history.replaceState(null, '', `${location.pathname}?${params.toString()}`);
+  }
 }

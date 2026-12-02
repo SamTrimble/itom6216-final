@@ -6,9 +6,6 @@
 //   ANTHROPIC_API_KEY  (Secret, required)  your key from console.anthropic.com
 //   ALLOWED_ORIGINS    (Text, recommended) e.g. https://yourname.github.io
 //   MODEL              (Text, optional)    defaults to claude-sonnet-5-5
-// Bindings (Settings → Bindings):
-//   DB                 D1 database (needed for the shared caregiver/personal portals + messaging).
-//                      Tables are created automatically on first use.
 
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 const FDA = 'https://api.fda.gov/drug';
@@ -108,145 +105,6 @@ function sanitizeMessages(raw) {
 }
 
 
-/* ---------------- Care circles: shared records + messaging (Cloudflare D1) ----------------
-   A care circle = one person's shared record. Access is by secret invite tokens
-   (one role each: "patient" or "caregiver"). Tokens are stored hashed. */
-
-const ALPH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const newToken = (n = 12) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => ALPH[x % ALPH.length]).join('');
-const normToken = (t) => String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32);
-async function hashToken(t) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('carekeeper:' + normToken(t)));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-const nowISO = () => new Date().toISOString();
-const PROFILE_FIELDS = ['name', 'relationship', 'age', 'conditions', 'allergies', 'doctor', 'pharmacy', 'pharmacyPhone', 'notes'];
-const MSG_KINDS = ['text', 'refill', 'help'];
-
-let schemaReady = false;
-async function ensureSchema(db) {
-  if (schemaReady) return;
-  await db.batch([
-    db.prepare('CREATE TABLE IF NOT EXISTS circles (id TEXT PRIMARY KEY, data TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT)'),
-    db.prepare('CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, circle_id TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT)'),
-    db.prepare('CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, circle_id TEXT NOT NULL, role TEXT, name TEXT, kind TEXT, body TEXT, created_at TEXT)'),
-    db.prepare('CREATE INDEX IF NOT EXISTS idx_messages_circle ON messages (circle_id, id)'),
-    db.prepare('CREATE TABLE IF NOT EXISTS doses (circle_id TEXT NOT NULL, date TEXT NOT NULL, k TEXT NOT NULL, taken_at TEXT, role TEXT, PRIMARY KEY (circle_id, date, k))'),
-  ]);
-  schemaReady = true;
-}
-
-function cleanData(d) {
-  if (!d || typeof d !== 'object') throw new Error('Missing record');
-  const out = {};
-  for (const k of PROFILE_FIELDS) if (d[k] != null) out[k] = String(d[k]).slice(0, 1000);
-  out.meds = Array.isArray(d.meds) ? d.meds.slice(0, 60) : [];
-  out.visits = Array.isArray(d.visits) ? d.visits.slice(0, 200) : [];
-  return out;
-}
-
-function applyOp(d, op) {
-  d.meds ||= []; d.visits ||= [];
-  const upsert = (arr, item) => {
-    if (!item || typeof item.id !== 'string') throw new Error('Item needs an id');
-    const i = arr.findIndex((x) => x.id === item.id);
-    if (i >= 0) arr[i] = { ...arr[i], ...item }; else arr.push(item);
-  };
-  switch (op.type) {
-    case 'profile': for (const k of PROFILE_FIELDS) if (op.fields && k in op.fields) d[k] = String(op.fields[k] ?? '').slice(0, 1000); break;
-    case 'upsertMed': upsert(d.meds, op.med); break;
-    case 'deleteMed': d.meds = d.meds.filter((m) => m.id !== op.id); break;
-    case 'upsertVisit': upsert(d.visits, op.visit); break;
-    case 'deleteVisit': d.visits = d.visits.filter((v) => v.id !== op.id); break;
-    default: throw new Error('Unknown change type');
-  }
-  if (JSON.stringify(d).length > 250000) throw new Error('Record too large');
-  return d;
-}
-
-async function auth(db, token) {
-  const t = normToken(token);
-  if (t.length < 10) return null;
-  return db.prepare('SELECT circle_id, role FROM tokens WHERE hash = ?').bind(await hashToken(t)).first();
-}
-
-async function addMessage(db, circleId, role, name, kind, body) {
-  const created = nowISO();
-  const r = await db.prepare('INSERT INTO messages (circle_id, role, name, kind, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(circleId, role, String(name || '').slice(0, 60), kind, String(body || '').slice(0, 2000), created).run();
-  return { id: r.meta.last_row_id, role, name: String(name || '').slice(0, 60), kind, body: String(body || '').slice(0, 2000), created_at: created };
-}
-
-async function handleCircle(action, body, db) {
-  await ensureSchema(db);
-  const name = String(body.name || '').trim().slice(0, 60);
-
-  if (action === 'create') {
-    const role = body.role === 'patient' ? 'patient' : 'caregiver';
-    const data = cleanData(body.data);
-    const id = newToken(16);
-    const invites = { caregiver: newToken(12), patient: newToken(12) };
-    const t = nowISO();
-    await db.batch([
-      db.prepare('INSERT INTO circles (id, data, version, created_at, updated_at) VALUES (?, ?, 1, ?, ?)').bind(id, JSON.stringify(data), t, t),
-      db.prepare('INSERT INTO tokens (hash, circle_id, role, created_at) VALUES (?, ?, ?, ?)').bind(await hashToken(invites.caregiver), id, 'caregiver', t),
-      db.prepare('INSERT INTO tokens (hash, circle_id, role, created_at) VALUES (?, ?, ?, ?)').bind(await hashToken(invites.patient), id, 'patient', t),
-    ]);
-    await addMessage(db, id, role, name, 'system', `${name || 'Someone'} started sharing ${data.name ? data.name + "'s" : 'this'} care record.`);
-    return { circleId: id, role, token: invites[role], invites, version: 1 };
-  }
-
-  const who = await auth(db, body.token);
-  if (!who) return { _status: 401, error: 'This care code is not valid (it may have been typed wrong or removed).' };
-  const cid = who.circle_id;
-
-  if (action === 'join') {
-    const c = await db.prepare('SELECT data, version FROM circles WHERE id = ?').bind(cid).first();
-    if (!body.peek && name) await addMessage(db, cid, who.role, name, 'system', `${name} joined as ${who.role === 'patient' ? 'the patient' : 'a caregiver'}.`);
-    return { circleId: cid, role: who.role, version: c.version, data: body.peek ? undefined : JSON.parse(c.data) };
-  }
-
-  if (action === 'op') {
-    const op = body.op || {};
-    if (op.type === 'message') {
-      const kind = MSG_KINDS.includes(op.kind) ? op.kind : 'text';
-      if (!String(op.body || '').trim()) return { _status: 400, error: 'Empty message' };
-      return { message: await addMessage(db, cid, who.role, name, kind, op.body) };
-    }
-    if (op.type === 'dose') {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(op.date || '') || typeof op.k !== 'string') return { _status: 400, error: 'Bad dose' };
-      if (op.taken) await db.prepare('INSERT OR REPLACE INTO doses (circle_id, date, k, taken_at, role) VALUES (?, ?, ?, ?, ?)').bind(cid, op.date, op.k.slice(0, 80), nowISO(), who.role).run();
-      else await db.prepare('DELETE FROM doses WHERE circle_id = ? AND date = ? AND k = ?').bind(cid, op.date, op.k).run();
-      return { ok: true };
-    }
-    for (let attempt = 0; attempt < 4; attempt++) { // optimistic concurrency
-      const c = await db.prepare('SELECT data, version FROM circles WHERE id = ?').bind(cid).first();
-      const data = applyOp(JSON.parse(c.data), op);
-      const r = await db.prepare('UPDATE circles SET data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?')
-        .bind(JSON.stringify(data), nowISO(), cid, c.version).run();
-      if (r.meta.changes === 1) return { ok: true, version: c.version + 1 };
-    }
-    return { _status: 409, error: 'Busy, please try again' };
-  }
-
-  if (action === 'poll') {
-    const since = Math.max(0, Number(body.sinceId) || 0);
-    const weekAgo = new Date(Date.now() - 8 * 86400000).toISOString().slice(0, 10);
-    const [c, msgs, doses] = await db.batch([
-      db.prepare('SELECT data, version FROM circles WHERE id = ?').bind(cid),
-      db.prepare('SELECT id, role, name, kind, body, created_at FROM messages WHERE circle_id = ? AND id > ? ORDER BY id LIMIT 200').bind(cid, since),
-      db.prepare('SELECT date, k, taken_at, role FROM doses WHERE circle_id = ? AND date >= ?').bind(cid, weekAgo),
-    ]);
-    const row = c.results[0];
-    return {
-      role: who.role, version: row.version,
-      data: Number(body.version) === row.version ? undefined : JSON.parse(row.data),
-      messages: msgs.results, doses: doses.results,
-    };
-  }
-  return { _status: 404, error: 'Unknown action' };
-}
-
 /* ---------------- request handling ---------------- */
 const hits = new Map(); // simple per-instance rate limit
 function rateLimited(ip, max = 20) {
@@ -270,22 +128,10 @@ export default {
     const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (request.method === 'GET') return json({ ok: true, service: 'CareKeeper AI proxy', model: env.MODEL || DEFAULT_MODEL, keyConfigured: !!env.ANTHROPIC_API_KEY, sharingDatabase: !!env.DB });
+    if (request.method === 'GET') return json({ ok: true, service: 'CareKeeper AI proxy', model: env.MODEL || DEFAULT_MODEL, keyConfigured: !!env.ANTHROPIC_API_KEY });
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
     if (!okOrigin) return json({ error: 'This site is not allowed to use the AI proxy' }, 403);
 
-    const path = new URL(request.url).pathname.replace(/\/+$/, '');
-    const m = path.match(/^\/api\/circle\/(create|join|op|poll)$/);
-    if (m) {
-      if (!env.DB) return json({ error: 'Sharing is not set up yet: add a D1 database binding named DB to the worker.' }, 501);
-      if (rateLimited('c:' + (request.headers.get('CF-Connecting-IP') || 'x'), 240)) return json({ error: 'Too many requests' }, 429);
-      let b; try { b = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
-      try {
-        const out = await handleCircle(m[1], b || {}, env.DB);
-        const status = out._status || 200; delete out._status;
-        return json(out, status);
-      } catch (e) { return json({ error: String(e.message || e) }, 400); }
-    }
 
     if (!env.ANTHROPIC_API_KEY) return json({ error: 'The AI proxy is missing its ANTHROPIC_API_KEY secret' }, 500);
     if (rateLimited(request.headers.get('CF-Connecting-IP') || 'x')) return json({ error: 'Too many questions in a minute. Please wait a moment.' }, 429);

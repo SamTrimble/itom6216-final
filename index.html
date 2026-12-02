@@ -10,8 +10,9 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="logo">✚</span><div><strong>CareKeeper</strong> <span id="sync-dot" class="sync-dot" hidden></span><small id="portal-name">Medication &amp; care tracker</small></div></div>
+    <div class="brand"><span class="logo">✚</span><div><strong>CareKeeper</strong><small id="portal-name">Medication &amp; care tracker</small></div></div>
     <div class="who">
+      <span id="me-name" class="self-only who-me"></span>
       <label for="person-select" class="care-only">Caring for</label>
       <select id="person-select" class="care-only"></select>
       <button class="btn small care-only" data-action="add-person" title="Add another person">+ Person</button>
@@ -20,7 +21,8 @@
         <div id="menu" class="menu">
           <button data-action="switch-portal" class="care-only">Open My Health portal (patient view)</button>
           <button data-action="switch-portal" class="self-only">Open Caregiver portal</button>
-          <button data-action="enter-code">Enter a care code</button>
+          <button data-action="switch-self" class="self-only">Switch person (I'm someone else)</button>
+          <button data-action="my-name" class="care-only">Change my name</button>
           <button data-action="load-sample">Load demo data</button>
           <button data-action="export">Download backup (.json)</button>
           <button data-action="import">Restore from backup</button>
