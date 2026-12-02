@@ -2,9 +2,9 @@
 // caregiver's records, sends it to Claude through the Cloudflare Worker proxy, and
 // falls back to answering straight from FDA label text if the AI is unreachable.
 
-import { CONFIG } from './config.js';
-import { getLabel, labelForAI, getReportedReactions, checkInteractions, drugLinks, cleanName, trimText } from './drugdata.js';
-import { personSummary, refillInfo, todayISO } from './store.js';
+import { CONFIG } from './config.js?v=202612022028';
+import { getLabel, labelForAI, getReportedReactions, checkInteractions, drugLinks, cleanName, trimText } from './drugdata.js?v=202612022028';
+import { personSummary, refillInfo, todayISO } from './store.js?v=202612022028';
 
 const EMERGENCY = /(chest pain|can'?t breathe|cannot breathe|trouble breathing|short(ness)? of breath|overdos|took too many|took too much|double dose|swallowed|unconscious|unresponsive|passed out|faint|stroke|face (is )?droop|slurred|seizure|suicid|kill (my|him|her)self|severe bleeding|bleeding (won'?t|will not) stop|vomiting blood|coughing (up )?blood|black (stool|poop)|anaphyla|throat (is )?(closing|swelling)|swollen (tongue|lips|face))/i;
 

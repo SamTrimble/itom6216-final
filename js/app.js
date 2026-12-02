@@ -1,8 +1,8 @@
-import { CONFIG } from './config.js';
-import { PORTAL, SELF, MY_ROLE, portalUrl, goToPortal } from './portal.js';
-import * as S from './store.js';
-import { getLabel, getReportedReactions, getRecalls, drugLinks, checkInteractions, trimText } from './drugdata.js';
-import { ask, md, speakable, emergencyNotice, readingLinks } from './chat.js';
+import { CONFIG } from './config.js?v=202612022028';
+import { PORTAL, SELF, MY_ROLE, portalUrl, goToPortal } from './portal.js?v=202612022028';
+import * as S from './store.js?v=202612022028';
+import { getLabel, getReportedReactions, getRecalls, drugLinks, checkInteractions, trimText } from './drugdata.js?v=202612022028';
+import { ask, md, speakable, emergencyNotice, readingLinks } from './chat.js?v=202612022028';
 
 /* ---------------- helpers ---------------- */
 const $ = (sel, root = document) => root.querySelector(sel);

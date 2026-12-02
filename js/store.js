@@ -2,7 +2,7 @@
 // The Caregiver portal and the My Health portal share ONE store, so a caregiver and
 // the person they care for see the same medicines, doses, visits and messages, and
 // changes made in one tab appear in the other right away.
-import { SELF } from './portal.js';
+import { SELF } from './portal.js?v=202612022028';
 
 const KEY = 'carekeeper.v1';
 const SELF_KEY = 'carekeeper.me.person'; // which person the My Health portal is showing on this device
