@@ -25,7 +25,8 @@ Safety rules (always follow):
 - If the question describes possible emergency symptoms (chest pain, trouble breathing, stroke signs, fainting, severe bleeding, black or bloody stool or vomit, overdose or a double dose, severe allergic reaction, or thoughts of suicide), start with: call 911 (or Poison Control 1-800-222-1222 for overdoses or wrong medicine; 988 for suicidal thoughts).
 - For bleeding-risk, heart-rhythm, blood-sugar, or fall-risk concerns in older adults, recommend calling the prescriber or pharmacist that day.
 - Be honest about uncertainty. Never invent label text, studies, statistics, or URLs.
-- Only answer health, medication, caregiving, and app-related questions. Politely decline anything else.`;
+- If you don't know, or the FDA data and your tools don't cover it, say "I don't know" plainly and suggest asking the doctor or pharmacist. Never guess or stretch an unrelated label to fit.
+- Only answer health, medication, caregiving, and app-related questions. For anything else (weather, news, sports, etc.) reply only: "I don't know. I can only help with medicines, side effects, refills and doctor visits." `;
 
 const TOOLS = [
   {

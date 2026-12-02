@@ -2,9 +2,9 @@
 // caregiver's records, sends it to Claude through the Cloudflare Worker proxy, and
 // falls back to answering straight from FDA label text if the AI is unreachable.
 
-import { CONFIG } from './config.js?v=202612022028';
-import { getLabel, labelForAI, getReportedReactions, checkInteractions, drugLinks, cleanName, trimText } from './drugdata.js?v=202612022028';
-import { personSummary, refillInfo, todayISO } from './store.js?v=202612022028';
+import { CONFIG } from './config.js?v=202612022039';
+import { getLabel, labelForAI, getReportedReactions, checkInteractions, drugLinks, cleanName, trimText } from './drugdata.js?v=202612022039';
+import { personSummary, refillInfo, todayISO } from './store.js?v=202612022039';
 
 const EMERGENCY = /(chest pain|can'?t breathe|cannot breathe|trouble breathing|short(ness)? of breath|overdos|took too many|took too much|double dose|swallowed|unconscious|unresponsive|passed out|faint|stroke|face (is )?droop|slurred|seizure|suicid|kill (my|him|her)self|severe bleeding|bleeding (won'?t|will not) stop|vomiting blood|coughing (up )?blood|black (stool|poop)|anaphyla|throat (is )?(closing|swelling)|swollen (tongue|lips|face))/i;
 
@@ -25,6 +25,16 @@ export function mentionedMeds(question, person) {
 function candidateWords(question, known) {
   const knownSet = new Set(known.map((m) => cleanName(m.name).split(' ')[0]));
   return [...new Set(question.toLowerCase().match(/[a-z][a-z-]{3,}/g) || [])].filter((w) => !STOP.has(w) && !knownSet.has(w)).slice(0, 6);
+}
+
+// Does the question sound like a health / medication question at all?
+const HEALTHY = /\b(medic|medicine|drug|pill|tablet|dose|dosage|side effect|interact|refill|pharmac|prescri|doctor|appointment|visit|symptom|pain|ache|dizz|nause|sick|ill|blood|pressure|sugar|diabet|heart|allerg|rash|sleep|tired|fever|cough|infection|condition|disease|health|safe to take|vitamin|supplement|mg|hurt|head|stomach|chest|breath|fall|swell|bleed|cold|flu|covid|nurse|hospital|treat|cure|feel)\w*/i;
+
+/** True only if the label really is the drug the user named (generic or brand, not a product-name fragment). */
+function isExactDrug(label, word) {
+  const w = word.toLowerCase();
+  const names = [...label.generics, ...label.brands].map((n) => cleanName(n));
+  return names.some((n) => n === w || n.split(' ')[0] === w);
 }
 
 const WANTS_ALL = /\b(all|every|list|together|combination|combine|interact|interaction|regimen|her meds|his meds|their meds|my meds|her medications|his medications|my medications|my medicines|anything)\b/i;
@@ -96,18 +106,21 @@ async function offlineAnswer(question, person, meds, labels) {
     return { text: out.join('\n'), sources: [], mode: 'offline', drugs: [] };
   }
 
-  // Unknown drug mentioned? Try to find it in FDA data.
+  // Unknown drug mentioned? Only accept an FDA label whose drug name IS that word
+  // (so "weather" can't match a hand gel whose brand name happens to contain it).
   if (!labels.length) {
     for (const w of candidateWords(question, person?.meds || [])) {
       const r = await getLabel(w).catch(() => null);
-      if (r) { labels.push(r.label); sources.push({ title: `FDA label: ${r.label.name}`, url: r.label.dailymedUrl }); break; }
+      if (r && !r.correctedFrom && isExactDrug(r.label, w)) {
+        labels.push(r.label); sources.push({ title: `FDA label: ${r.label.name}`, url: r.label.dailymedUrl }); break;
+      }
     }
   }
   if (!labels.length) {
-    return {
-      text: "I couldn't find a medication name in that question. Try naming the medicine, for example: *\"What are the side effects of metformin?\"* For general health questions, the AI assistant needs to be connected (see the README).",
-      sources: [], mode: 'offline', drugs: [],
-    };
+    const text = HEALTHY.test(question)
+      ? "I don't know the answer to that from the FDA data I have. I can only look up medicines by name, for example: *\"What are the side effects of metformin?\"* For other health questions, please ask the doctor or pharmacist."
+      : "I don't know. I can only help with medicines, side effects, refills and doctor visits. Try asking something like: *\"Which of my medicines need a refill this week?\"*";
+    return { text, sources: [], mode: 'offline', drugs: [] };
   }
 
   const wants = {
