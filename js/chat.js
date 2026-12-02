@@ -2,9 +2,11 @@
 // caregiver's records, sends it to Claude through the Cloudflare Worker proxy, and
 // falls back to answering straight from FDA label text if the AI is unreachable.
 
-import { CONFIG } from './config.js?v=202612022039';
-import { getLabel, labelForAI, getReportedReactions, checkInteractions, drugLinks, cleanName, trimText } from './drugdata.js?v=202612022039';
-import { personSummary, refillInfo, todayISO } from './store.js?v=202612022039';
+import { CONFIG } from './config.js?v=202612022042';
+import { getLabel, labelForAI, getReportedReactions, checkInteractions, drugLinks, cleanName, trimText } from './drugdata.js?v=202612022042';
+import { personSummary, refillInfo, todayISO } from './store.js?v=202612022042';
+import { detectSymptom, symptomAnswer } from './symptoms.js?v=202612022042';
+import { SELF } from './portal.js?v=202612022042';
 
 const EMERGENCY = /(chest pain|can'?t breathe|cannot breathe|trouble breathing|short(ness)? of breath|overdos|took too many|took too much|double dose|swallowed|unconscious|unresponsive|passed out|faint|stroke|face (is )?droop|slurred|seizure|suicid|kill (my|him|her)self|severe bleeding|bleeding (won'?t|will not) stop|vomiting blood|coughing (up )?blood|black (stool|poop)|anaphyla|throat (is )?(closing|swelling)|swollen (tongue|lips|face))/i;
 
@@ -76,16 +78,16 @@ export async function ask(question, person, history = []) {
       return { text: data.reply, sources: [...sources, ...extra], mode: 'ai', drugs: [...drugNames, ...looked] };
     } catch (err) {
       console.warn('AI unavailable, using FDA-only answer:', err);
-      const fb = await offlineAnswer(question, person, meds, labels);
+      const fb = await offlineAnswer(question, person, meds, labels, history);
       fb.text = `_The AI assistant is unreachable right now (${err.message}), so here is what the official FDA data says._\n\n` + fb.text;
       return fb;
     }
   }
-  return offlineAnswer(question, person, meds, labels);
+  return offlineAnswer(question, person, meds, labels, history);
 }
 
 /* ------------- FDA-only fallback (no AI needed) ------------- */
-async function offlineAnswer(question, person, meds, labels) {
+async function offlineAnswer(question, person, meds, labels, history = []) {
   const q = question.toLowerCase();
   const out = []; const sources = labels.map((l) => ({ title: `FDA label: ${l.name}`, url: l.dailymedUrl })).filter((s) => s.url);
   const who = person ? person.name : 'they';
@@ -104,6 +106,21 @@ async function offlineAnswer(question, person, meds, labels) {
     if (!up.length) out.push('No upcoming visits saved.');
     up.forEach((v) => out.push(`- **${v.date} ${v.time || ''}**: ${v.doctor} (${v.specialty || ''}) for ${v.reason || 'a visit'}`));
     return { text: out.join('\n'), sources: [], mode: 'offline', drugs: [] };
+  }
+
+  // Symptom questions ("My head hurts, what should I do?")
+  if (!labels.length) {
+    const sym = detectSymptom(question);
+    if (sym) return { text: await symptomAnswer(sym, person, SELF), sources: [], mode: 'guide', drugs: [] };
+    // Answering the follow-up questions from a symptom reply
+    const prev = [...history].reverse().find((m) => m.role === 'user');
+    const prevSym = prev && detectSymptom(prev.content);
+    if (prevSym && !/\?\s*$/.test(question.trim())) {
+      return {
+        text: `_I'm not a medical professional. This is general information, not medical advice._\n\nThanks for the details. If any of the warning signs I listed apply, **call 911 or the doctor now**. Otherwise, start with the self-care steps and an option marked ✓ above (skip anything marked ⚠️ unless the doctor or pharmacist says it's OK). If it isn't better in a day or two, gets worse, or keeps coming back, call ${person?.doctor || 'the doctor'}. When you call, tell them what you told me plus the current medicine list, which you can print from the Medications tab.`,
+        sources: [], mode: 'guide', drugs: [],
+      };
+    }
   }
 
   // Unknown drug mentioned? Only accept an FDA label whose drug name IS that word

@@ -1,8 +1,8 @@
-import { CONFIG } from './config.js?v=202612022039';
-import { PORTAL, SELF, MY_ROLE, portalUrl, goToPortal } from './portal.js?v=202612022039';
-import * as S from './store.js?v=202612022039';
-import { getLabel, getReportedReactions, getRecalls, drugLinks, checkInteractions, trimText } from './drugdata.js?v=202612022039';
-import { ask, md, speakable, emergencyNotice, readingLinks } from './chat.js?v=202612022039';
+import { CONFIG } from './config.js?v=202612022042';
+import { PORTAL, SELF, MY_ROLE, portalUrl, goToPortal } from './portal.js?v=202612022042';
+import * as S from './store.js?v=202612022042';
+import { getLabel, getReportedReactions, getRecalls, drugLinks, checkInteractions, trimText } from './drugdata.js?v=202612022042';
+import { ask, md, speakable, emergencyNotice, readingLinks } from './chat.js?v=202612022042';
 
 /* ---------------- helpers ---------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -410,7 +410,7 @@ function msgHTML(m) {
   const links = [...(m.sources || []), ...readingLinks(m.drugs || [])];
   return `<div class="msg bot">${m.emergency ? `<div class="emergency">${md(m.emergency)}</div>` : ''}${md(m.content)}
     ${links.length ? `<div class="sources"><span>Sources:</span>${links.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a>`).join('')}</div>` : ''}
-    <div class="msg-tools"><button class="link" data-action="speak" data-text="${esc(speakable(m.content))}">🔊 Read aloud</button>${m.mode === 'offline' ? '<small class="muted">· answered from FDA label text</small>' : ''}</div></div>`;
+    <div class="msg-tools"><button class="link" data-action="speak" data-text="${esc(speakable(m.content))}">🔊 Read aloud</button>${m.mode === 'offline' ? '<small class="muted">· answered from FDA label text</small>' : m.mode === 'guide' ? '<small class="muted">· general guide, not medical advice</small>' : ''}</div></div>`;
 }
 
 async function sendQuestion(q) {
