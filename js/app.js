@@ -28,7 +28,7 @@ const interactionCache = new Map(); // key: med names -> result
 /* ---------------- top-level render ---------------- */
 const TABS = () => [
   ['today', 'Today'], ['meds', SELF ? 'My medicines' : 'Medications'], ['visits', SELF ? 'My appointments' : 'Doctor visits'],
-  ['messages', 'Messages'], ['drugs', 'Drug lookup'], ['ask', 'Ask 🎤', 'mobile-only'],
+  ['messages', 'Messages'], ['drugs', 'Drug lookup'], ['ask', 'AI 🎤', 'mobile-only'],
 ];
 function totalUnread() {
   return S.getState().people.reduce((n, x) => n + S.unreadFor(x.id, MY_ROLE, S.getState().myName).length, 0);

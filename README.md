@@ -14,7 +14,7 @@
 - **Medications:** refill countdowns ("4 days left, refill by Thu"), "Picked up" button, printable med list, refill reminders exported to any calendar (.ics)
 - **Doctor visits:** upcoming and past visits, questions to ask, notes afterward, printable visit sheet, "Prepare questions with AI"
 - **Drug lookup:** official FDA label sections (side effects, interactions, **use in older adults**, boxed warnings), most-reported problems from FDA adverse event reports, recent FDA recalls, and links to WebMD, MedlinePlus, DailyMed and PubMed
-- **Ask CareKeeper (text or voice):** a Claude-powered assistant that knows the parent's meds, conditions and allergies and answers from FDA label data. You can speak questions with 🎤 and turn on 🔊 Talk back to hear the answers.
+- **CareKeeper AI (text or voice):** a Claude-powered assistant that knows the parent's meds, conditions and allergies and answers from FDA label data. You can speak questions with 🎤 and turn on 🔊 Talk back to hear the answers.
 - **Multiple people:** switch between Mom and Dad (Caregiver portal)
 - **Private by default:** records stay in the browser until you choose **Connect**. Only then is that one person's record shared, through your own Cloudflare database, with whoever has the invite link or code.
 

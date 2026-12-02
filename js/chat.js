@@ -1,4 +1,4 @@
-// The "Ask CareKeeper" assistant: builds grounded context from FDA data and the
+// The "CareKeeper AI" assistant: builds grounded context from FDA data and the
 // caregiver's records, sends it to Claude through the Cloudflare Worker proxy, and
 // falls back to answering straight from FDA label text if the AI is unreachable.
 
