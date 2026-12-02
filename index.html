@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CareKeeper</title>
+  <meta name="description" content="Track an aging parent's prescriptions, refills and doctor visits, and ask medication questions answered from official FDA drug labels, by text or voice.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%230f766e'/><path d='M30 50h40M50 30v40' stroke='white' stroke-width='12' stroke-linecap='round'/></svg>">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">✚</span><div><strong>CareKeeper</strong> <span id="sync-dot" class="sync-dot" hidden></span><small id="portal-name">Medication &amp; care tracker</small></div></div>
+    <div class="who">
+      <label for="person-select" class="care-only">Caring for</label>
+      <select id="person-select" class="care-only"></select>
+      <button class="btn small care-only" data-action="add-person" title="Add another person">+ Person</button>
+      <div class="menu-wrap">
+        <button class="btn small ghost" data-action="menu" aria-haspopup="true">☰</button>
+        <div id="menu" class="menu">
+          <button data-action="switch-portal" class="care-only">Open My Health portal (patient view)</button>
+          <button data-action="switch-portal" class="self-only">Open Caregiver portal</button>
+          <button data-action="enter-code">Enter a care code</button>
+          <button data-action="load-sample">Load demo data</button>
+          <button data-action="export">Download backup (.json)</button>
+          <button data-action="import">Restore from backup</button>
+          <button data-action="reset" class="danger">Erase all data</button>
+        </div>
+      </div>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+    </div>
+  </header>
+
+  <div class="layout">
+    <main>
+      <nav id="tabs" class="tabs" aria-label="Sections"></nav>
+      <section id="view" aria-live="polite"></section>
+    </main>
+
+    <aside id="chat" aria-label="Ask CareKeeper">
+      <div class="chat-head">
+        <div><strong>Ask CareKeeper</strong> <span id="ai-mode" class="pill teal"></span><br><small id="chat-who" class="muted"></small></div>
+        <div class="row gap">
+          <label class="toggle" title="Read answers out loud"><input type="checkbox" id="speak-toggle"> 🔊 Talk back</label>
+          <button class="btn small ghost" data-action="clear-chat" title="Clear conversation">Clear</button>
+        </div>
+      </div>
+      <div id="messages" class="messages"></div>
+      <button id="stop-speak" class="btn small stop" data-action="stop-speak" hidden>■ Stop speaking</button>
+      <form class="chat-input" data-form="chat">
+        <button type="button" id="mic" class="mic" data-action="mic" aria-label="Speak your question">🎤</button>
+        <input id="chat-input" autocomplete="off" placeholder="Ask about a medication, side effect, refill…" aria-label="Your question">
+        <button class="btn primary">Send</button>
+      </form>
+      <p class="disclaimer">Information from FDA drug labels and AI. Not a substitute for a doctor or pharmacist. Emergency: <strong>911</strong> · Poison Control: <strong>1-800-222-1222</strong></p>
+    </aside>
+  </div>
+
+  <div id="print-area"></div>
+  <dialog id="dlg"></dialog>
+  <div id="toast" role="status"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

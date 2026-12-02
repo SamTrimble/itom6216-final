@@ -1,0 +1,18 @@
+# Only needed if you deploy with the Wrangler CLI instead of the Cloudflare dashboard.
+#   npm i -g wrangler && wrangler login
+#   wrangler secret put ANTHROPIC_API_KEY
+#   wrangler deploy
+name = "carekeeper-ai"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://YOUR-GITHUB-USERNAME.github.io"
+# MODEL = "claude-sonnet-5-5"
+
+# Shared portals + messaging. Create with:  wrangler d1 create carekeeper
+# then paste the database_id it prints below.
+[[d1_databases]]
+binding = "DB"
+database_name = "carekeeper"
+database_id = "PASTE-DATABASE-ID-HERE"
